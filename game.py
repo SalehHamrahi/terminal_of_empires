@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 from multiprocessing import Process, Manager
 from time import sleep
 
+from i18n import tr, structure_name, conquer_target
+
 
 LAND = "land"
 FARM = "farm"
@@ -60,8 +62,9 @@ class Player:
     A player playing the game.
     Its bot logic is run in a subprocess.
     """
-    def __init__(self, name, bot_type, resources=0, debug=False):
+    def __init__(self, name, bot_type, resources=0, debug=False, language="en"):
         self.name = name
+        self.language = language
         self.bot_type = bot_type
         self.resources = resources
         self.debug = debug
@@ -80,11 +83,11 @@ class Player:
         instantiate the bot.
         """
         if self.debug:
-            self.debug_bot_logic = import_bot_logic(self.bot_type)
+            self.debug_bot_logic = import_bot_logic(self.bot_type, language=self.language)
         else:
             self.comms = Manager().dict()
             self.comms["status"] = COMMS_IDLE
-            self.process = Process(target=bot_logic_subprocess_loop, args=(self.bot_type, self.comms))
+            self.process = Process(target=bot_logic_subprocess_loop, args=(self.bot_type, self.comms, self.language))
             self.process.start()
 
     def stop_bot_logic(self):
@@ -112,14 +115,14 @@ class Player:
                 elif self.comms["status"] == COMMS_ACTION_FAILED:
                     return False, self.comms["error"]
 
-            return False, f"timeout, did not return an action in {timeout.total_seconds()} seconds"
+            return False, tr(self.language, "bot_timeout", seconds=timeout.total_seconds())
 
 
-def bot_logic_subprocess_loop(bot_type, comms):
+def bot_logic_subprocess_loop(bot_type, comms, language="en"):
     """
     The loop that runs the bot logic in a subprocess, communicating via comms.
     """
-    bot_logic = import_bot_logic(bot_type)
+    bot_logic = import_bot_logic(bot_type, language=language)
 
     while True:
         if comms["status"] == COMMS_AWAITING_ACTION:
@@ -134,7 +137,7 @@ def bot_logic_subprocess_loop(bot_type, comms):
                 comms["status"] = COMMS_ACTION_FAILED
 
 
-def import_bot_logic(bot_type):
+def import_bot_logic(bot_type, language="en"):
     """
     Try to import the bot logic module and instantiate its BotLogic class.
     """
@@ -145,15 +148,15 @@ def import_bot_logic(bot_type):
         try:
             bot_module = importlib.import_module("bots." + bot_type)
         except ImportError:
-            print(f"Could not import bot module named {bot_type}.")
-            print(f"Are you sure there's a bots/{bot_type}.py file and it's a valid python module?")
+            print(tr(language, "bot_module_missing", bot_type=bot_type))
+            print(tr(language, "bot_module_hint", bot_type=bot_type))
             sys.exit(1)
 
         try:
             bot_class = getattr(bot_module, "BotLogic")
         except AttributeError:
-            print(f"Could not find BotLogic class in bot module named {bot_type}.")
-            print(f"Are you sure there's a BotLogic class defined in bots/{bot_type}.py?")
+            print(tr(language, "bot_class_missing", bot_type=bot_type))
+            print(tr(language, "bot_class_hint", bot_type=bot_type))
             sys.exit(1)
 
         return bot_class()
@@ -163,8 +166,9 @@ class ToE:
     """
     A game of Terrain of Empires.
     """
-    def __init__(self, width, height, ui=None, log_path=None, turn_timeout=0.5, debug=False):
+    def __init__(self, width, height, ui=None, log_path=None, turn_timeout=0.5, debug=False, language="en"):
         self.map_size = Position(width, height)
+        self.language = language
         self.ui = ui
         self.turn_timeout = timedelta(seconds=turn_timeout)
         self.debug = debug
@@ -201,7 +205,7 @@ class ToE:
                 if self.world[castle_position].structure == LAND:
                     break
 
-        player = Player(name, bot_type, resources=0, debug=self.debug)
+        player = Player(name, bot_type, resources=0, debug=self.debug, language=self.language)
 
         self.players[name] = player
         self.world[castle_position] = Terrain(CASTLE, name)
@@ -237,6 +241,10 @@ class ToE:
                         continue
 
                     turn_ok, reason = self.run_player_turn(player)
+                    if self.ui is not None:
+                        add_event = getattr(self.ui, "add_event", None)
+                        if callable(add_event):
+                            add_event(player.name, turn_ok, reason)
                     if turn_ok:
                         logging.info("%s action ran ok: %s", player, reason)
                     else:
@@ -293,12 +301,12 @@ class ToE:
             return False, action
 
         if not isinstance(action, (list, tuple)) or not len(action) == 2:
-            return False, f"{action} does not follow the action format, (action_type, position)"
+            return False, tr(self.language, "action_format_invalid", action=action)
 
         action_type, action_position = action
 
         if action_type not in VALID_ACTIONS:
-            return False, f"unknown action type {action_type}"
+            return False, tr(self.language, "unknown_action", action_type=action_type)
 
         if action_type == CONQUER:
             return self.conquer(player, action_position)
@@ -333,18 +341,18 @@ class ToE:
 
         player.resources += produced_resources
 
-        return True, f"harvest produced {produced_resources} resources"
+        return True, tr(self.language, "harvest_produced", amount=produced_resources)
 
     def conquer(self, player, position):
         """
         Conquer a position on the map, if possible. Return True if the action was successful.
         """
         if position not in self.world:
-            return False, f"can't conquer a position that isn't on the map {position}"
+            return False, tr(self.language, "position_outside_map", position=position)
 
         target = self.world[position]
         if target.owner == player.name:
-            return False, "can't conquer terrain that is already yours"
+            return False, tr(self.language, "already_owned")
 
         adjacents = [
             self.world[adjacent_position]
@@ -356,10 +364,10 @@ class ToE:
             for adjacent in adjacents
         )
         if not in_range:
-            return False, "can't conquer terrain that isn't adjacent to your empire"
+            return False, tr(self.language, "not_adjacent")
 
         cost = CONQUER_COSTS[target.structure]
-        thing_conquered = target.structure
+        thing_conquered = conquer_target(self.language, target.structure)
 
         if isinstance(cost, tuple):
             undefended_cost, defended_cost = cost
@@ -370,22 +378,22 @@ class ToE:
             )
             if is_defended:
                 cost = defended_cost
-                thing_conquered = f"defended {thing_conquered}"
+                thing_conquered = conquer_target(self.language, target.structure, "defended")
             else:
                 cost = undefended_cost
-                thing_conquered = f"unprotected {thing_conquered}"
+                thing_conquered = conquer_target(self.language, target.structure, "unprotected")
 
         if player.resources < cost:
-            return False, f"not enough resources to conquer {thing_conquered}, costs {cost}"
+            return False, tr(self.language, "not_enough_to_conquer", target=thing_conquered, cost=cost)
 
         self.world[position] = Terrain(LAND, player.name)
         player.resources -= cost
 
         enemy = target.owner
         if enemy is None:
-            enemy = "neutral"
+            enemy = structure_name(self.language, "neutral")
 
-        return True, f"conquered {thing_conquered} from {enemy} spending {cost} resources"
+        return True, tr(self.language, "conquered", target=thing_conquered, enemy=enemy, cost=cost)
 
     def build(self, player, structure, position):
         """
@@ -394,13 +402,13 @@ class ToE:
         cost = STRUCTURE_COST[structure]
 
         if player.resources < cost:
-            return False, f"not enough resources to build {structure}, costs {cost}"
+            return False, tr(self.language, "not_enough_to_build", structure=structure_name(self.language, structure), cost=cost)
 
         if position not in self.world:
-            return False, f"can't conquer a position that isn't on the map {position}"
+            return False, tr(self.language, "position_outside_build", position=position)
 
         if self.world[position].owner != player.name:
-            return False, "can't build structures on terrain that you don't own"
+            return False, tr(self.language, "not_owned_for_build")
 
         if structure == CASTLE:
             owned_castles = 0
@@ -412,11 +420,11 @@ class ToE:
                     owned_tiles += 1
 
             if owned_castles and owned_tiles / owned_castles <= TILES_PER_CASTLE_LIMIT:
-                return False, f"can't build more castles, you need more tiles (you have {owned_castles} castles and {owned_tiles} tiles)"
+                return False, tr(self.language, "castle_limit", castles=owned_castles, tiles=owned_tiles)
 
         self.world[position] = Terrain(structure, player.name)
         player.resources -= cost
-        return True, f"built {structure} spending {cost} resources"
+        return True, tr(self.language, "built", structure=structure_name(self.language, structure), cost=cost)
 
     def adjacent_positions(self, position):
         """

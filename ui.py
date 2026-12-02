@@ -14,13 +14,33 @@ ICONS = {
 }
 
 
+UI_TEXT = {
+    "en": {
+        "turn": "Turn",
+        "stats": "Stats",
+        "winner": "WINNER!!",
+        "quit": "Press Ctrl+C to quit",
+        "dead": "DEAD",
+    },
+    "fa": {
+        "turn": "نوبت",
+        "stats": "آمار",
+        "winner": "برنده!!",
+        "quit": "برای خروج Ctrl+C را بزنید",
+        "dead": "حذف‌شده",
+    },
+}
+
+
 class ToEUI:
     """
     Cli UI for Terminal of Empires.
     """
-    def __init__(self, turn_delay):
+    def __init__(self, turn_delay, language="en"):
         self.term = Terminal()
         self.turn_delay = turn_delay
+        self.language = language if language in UI_TEXT else "en"
+        self.text = UI_TEXT[self.language]
         self.free_colors = None
         self.player_colors = {None: self.term.black}
         self.last_args = None
@@ -82,7 +102,9 @@ class ToEUI:
         """
         Render the status of the players.
         """
-        print("Turn", turn_number, "| Stats:", self.term.clear_eol)
+        print(f"{self.text['turn']} {turn_number} | {self.text['stats']}:", self.term.clear_eol)
+        if self.language == "fa":
+            print("راهنما: :: زمین | // مزرعه | <> دژ | [] قلعه", self.term.clear_eol)
         player_stats = {
             player.name: {CASTLE: 0, FARM: 0, FORT: 0, "tiles": 0}
             for player in toe.players.values()
@@ -98,26 +120,37 @@ class ToEUI:
         for player in toe.players.values():
             tiles = len([t for t in toe.world.values() if t.owner == player.name])
             percent = int((tiles / total_tiles) * 100)
-            stats = (
-                f"{player.resources}$ "
-                f"{player_stats[player.name][CASTLE]}[] "
-                f"{player_stats[player.name][FARM]}// "
-                f"{player_stats[player.name][FORT]}<> "
-                f"{player_stats[player.name]['tiles']}t "
-                f"{percent}%"
-                f"{self.term.clear_eol}"
-            )
+            if self.language == "fa":
+                stats = (
+                    f"{player.resources}$ منابع | "
+                    f"قلعه: {player_stats[player.name][CASTLE]}[] | "
+                    f"مزرعه: {player_stats[player.name][FARM]}// | "
+                    f"دژ: {player_stats[player.name][FORT]}<> | "
+                    f"زمین: {player_stats[player.name]['tiles']}t | "
+                    f"{percent}%"
+                    f"{self.term.clear_eol}"
+                )
+            else:
+                stats = (
+                    f"{player.resources}$ "
+                    f"{player_stats[player.name][CASTLE]}[] "
+                    f"{player_stats[player.name][FARM]}// "
+                    f"{player_stats[player.name][FORT]}<> "
+                    f"{player_stats[player.name]['tiles']}t "
+                    f"{percent}%"
+                    f"{self.term.clear_eol}"
+                )
 
             if player.alive:
                 if player.name in winner_names:
                     if blink_winners:
-                        print(f"{self.player_colors[None]}{player}: {stats} WINNER!!{self.term.normal} Press ctrl-c to quit{self.term.clear_eol}")
+                        print(f"{self.player_colors[None]}{player}: {stats} {self.text['winner']} {self.text['quit']}{self.term.normal}{self.term.clear_eol}")
                     else:
-                        print(f"{self.player_colors[player.name]}{player}: {stats} WINNER!!{self.term.normal} Press ctrl-c to quit{self.term.clear_eol}")
+                        print(f"{self.player_colors[player.name]}{player}: {stats} {self.text['winner']} {self.text['quit']}{self.term.normal}{self.term.clear_eol}")
                 else:
                     print(f"{self.player_colors[player.name]}{player}: {stats}{self.term.normal}{self.term.clear_eol}")
             else:
-                print(f"{self.player_colors[player.name]}{player}: {stats} DEAD{self.term.normal}{self.term.clear_eol}")
+                print(f"{self.player_colors[player.name]}{player}: {stats} {self.text['dead']}{self.term.normal}{self.term.clear_eol}")
 
     @contextmanager
     def show(self):
